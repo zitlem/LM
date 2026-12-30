@@ -90,7 +90,7 @@ function connect() {
     $("val").textContent = s === null ? "–" : s.toFixed(1);
     $("val").style.color = s === null ? "" : s > target + tol ? "#ff5a4f" : s < target - tol ? "#3fa7f5" : "#3ecf6e";
     $("status").textContent = (f.source ? f.source.status : "no source") + " · target " + target + " LUFS";
-    if (r) {
+    if (r && f.recording !== false) {
       const sec = Math.floor(f.t);
       let row = rows[rows.length - 1];
       if (!row || row[0] !== sec) rows.push(row = [sec, null, null]);

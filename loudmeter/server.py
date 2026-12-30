@@ -13,7 +13,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 from . import presets
 from .engine import Meter
@@ -39,6 +39,7 @@ class Monitor:
         self.clients: set[web.WebSocketResponse] = set()
         self.history: deque[list] = deque(maxlen=HISTORY_SECONDS)  # [t, M max, S, TP max] per second
         self._second: dict | None = None
+        self.recording = True  # False pauses the history graph and CSV log
         self._quiet_since: float | None = None
         self.alarms: dict[str, bool] = {"silence": False, "no_signal": False}
 
@@ -107,7 +108,7 @@ class Monitor:
         reading = self.meter.snapshot() if self.meter else None
         self._update_alarms(now, live, reading)
         self._update_history(now, reading)
-        return {"t": now, "reading": reading, **self.status()}
+        return {"t": now, "reading": reading, "recording": self.recording, **self.status()}
 
     def _update_alarms(self, now: float, live: bool, r: dict | None) -> None:
         self.alarms["no_signal"] = self.source is not None and not live
@@ -122,7 +123,8 @@ class Monitor:
             self.alarms["true_peak"] = True
 
     def _update_history(self, now: float, r: dict | None) -> None:
-        if r is None:
+        if r is None or not self.recording:
+            self._second = None
             return
         sec = int(now)
         tp = max((v for v in r["true_peak"] if v is not None), default=None)
@@ -186,6 +188,19 @@ async def broadcaster(app: web.Application) -> None:
         except Exception:
             log.exception("frame failed")
         await asyncio.sleep(max(0.0, FRAME_INTERVAL - (loop.time() - started)))
+
+
+async def follow_stt(mon: Monitor, url: str) -> None:
+    """Record history only while the STT server says it is transcribing."""
+    url = url.rstrip("/") + "/api/transcription/status"
+    async with ClientSession(timeout=ClientTimeout(total=3)) as session:
+        while True:
+            try:
+                async with session.get(url) as res:
+                    mon.recording = bool((await res.json())["state"].get("running"))
+            except Exception:
+                mon.recording = False
+            await asyncio.sleep(2)
 
 
 async def ws_handler(request: web.Request) -> web.WebSocketResponse:
@@ -416,7 +431,8 @@ async def get_log(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(read_log, path))
 
 
-def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False) -> web.Application:
+def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False,
+             history_follows: str = "") -> web.Application:
     app = web.Application(middlewares=[control_guard])
     app["monitor"] = mon
     app["ingest_token"] = ingest_token
@@ -440,9 +456,14 @@ def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False)
 
     async def start_bg(app):
         app["broadcaster"] = asyncio.create_task(broadcaster(app))
+        if history_follows:
+            mon.recording = False
+            app["follower"] = asyncio.create_task(follow_stt(mon, history_follows))
 
     async def stop_bg(app):
         app["broadcaster"].cancel()
+        if "follower" in app:
+            app["follower"].cancel()
         if mon.source:
             await asyncio.to_thread(mon.source.stop)
 
@@ -483,6 +504,8 @@ def main() -> None:
     p.add_argument("--allow-remote-control", action="store_true",
                    help="let other machines change source/preset/reset (default: they can only view)")
     p.add_argument("--log-dir", type=Path, help="write a per-second CSV loudness log here")
+    p.add_argument("--history-follows", metavar="URL", default="",
+                   help="record history only while the STT server at URL is transcribing")
     p.add_argument("--silence-db", type=float, default=-60.0, help="silence alarm threshold, LUFS short-term")
     p.add_argument("--silence-seconds", type=float, default=10.0)
     p.add_argument("--state", type=Path, default=Path.home() / ".config" / "loudmeter" / "state.json",
@@ -532,7 +555,7 @@ def main() -> None:
         for ip in lan_addresses():
             print(f"  on the network: http://{ip}:{args.port}"
                   + ("" if args.allow_remote_control else "  (view-only from other machines)"), flush=True)
-    web.run_app(make_app(mon, args.ingest_token, args.allow_remote_control), host=args.host, port=args.port, print=None)
+    web.run_app(make_app(mon, args.ingest_token, args.allow_remote_control, args.history_follows), host=args.host, port=args.port, print=None)
 
 
 if __name__ == "__main__":

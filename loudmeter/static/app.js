@@ -69,7 +69,7 @@ function onFrame(f) {
   if (presetId !== f.preset.id) fillPresets(f.presets, f.preset.id);
 
   // one history row per second, built client-side between server pushes
-  if (r) {
+  if (r && f.recording !== false) {
     const sec = Math.floor(f.t);
     const tp = Math.max(...r.true_peak.filter((v) => v !== null), -Infinity);
     let row = history[history.length - 1];
@@ -320,8 +320,10 @@ function drawHistory() {
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = C.accent;
   ctx.beginPath();
-  let pen = false;
+  let pen = false, prev = 0;
   for (const [t, , s] of pts) {
+    if (t - prev > Math.max(5, step * 3)) pen = false; // gap while not recording
+    prev = t;
     if (s === null) { pen = false; continue; }
     pen ? ctx.lineTo(x(t), y(s)) : ctx.moveTo(x(t), y(s));
     pen = true;
