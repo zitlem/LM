@@ -1,0 +1,21 @@
+[project]
+name = "loudmeter"
+version = "0.1.0"
+description = "BS.1770 / EBU R128 loudness meter for network streams and audio devices"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "aiohttp>=3.9",
+    "python-socketio>=5.11",
+]
+
+[project.scripts]
+loudmeter = "loudmeter.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

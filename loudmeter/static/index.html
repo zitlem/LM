@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loudness Meter</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="src">
+    <span id="dot" class="dot"></span>
+    <div>
+      <div id="src-name" class="src-name">No source</div>
+      <div id="src-meta" class="src-meta">Choose a stream or device to start</div>
+    </div>
+  </div>
+  <div class="controls">
+    <select id="preset" aria-label="Target preset"></select>
+    <button id="btn-source">Source…</button>
+    <button id="btn-reset" title="Restart integrated loudness, LRA and maxima">Reset</button>
+    <button id="btn-reset-warning" title="Clear the true-peak maximum and warning">Reset warning</button>
+  </div>
+</header>
+
+<div id="alarms" class="alarms"></div>
+
+<main>
+  <section class="panel bars">
+    <h2>True peak <span class="unit">dBTP</span></h2>
+    <canvas id="bars"></canvas>
+  </section>
+
+  <section class="panel readout">
+    <h2>Short-term <span class="unit">LUFS</span></h2>
+    <div class="big"><span id="v-s">–</span></div>
+    <div class="grid">
+      <div><label>Momentary</label><span id="v-m">–</span></div>
+      <div><label>Integrated</label><span id="v-i">–</span></div>
+      <div><label>Loudness range</label><span id="v-lra">–</span><small>LU</small></div>
+      <div><label>True peak max</label><span id="v-tp">–</span><small>dBTP</small></div>
+      <div><label>Max short-term</label><span id="v-maxs">–</span></div>
+      <div><label>Max momentary</label><span id="v-maxm">–</span></div>
+      <div><label>Correlation</label><span id="v-corr">–</span></div>
+      <div><label>Measured</label><span id="v-dur">–</span></div>
+    </div>
+    <div id="v-dev" class="dev">target –</div>
+  </section>
+
+
+
+
+  <section class="panel loud">
+    <h2>M / S <span class="unit">LU</span></h2>
+    <canvas id="loudbar"></canvas>
+  </section>
+
+  <section class="panel history">
+    <h2>History
+      <span class="seg" id="hist-range">
+        <button data-s="60">1m</button><button data-s="600" class="on">10m</button><button data-s="3600">1h</button><button data-s="86400">24h</button>
+      </span>
+    </h2>
+    <canvas id="history"></canvas>
+  </section>
+
+  <section class="panel scope">
+    <h2>Stereo</h2>
+    <canvas id="scope"></canvas>
+    <canvas id="corr" class="corr"></canvas>
+  </section>
+
+  <section class="panel spectrum">
+    <h2>Spectrum <span class="unit">1/3 oct, dBFS</span></h2>
+    <canvas id="spectrum"></canvas>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="src-form">
+    <h3>Input source</h3>
+    <div class="tabs">
+      <label><input type="radio" name="kind" value="url" checked> Stream / file</label>
+      <label><input type="radio" name="kind" value="device"> Audio device</label>
+      <label><input type="radio" name="kind" value="ws"> WebSocket (connect)</label>
+      <label><input type="radio" name="kind" value="ingest"> WebSocket (receive)</label>
+      <label><input type="radio" name="kind" value="push"> Encoder push (ATEM / Web Presenter)</label>
+      <label><input type="radio" name="kind" value="socketio"> STT server</label>
+    </div>
+    <div class="kind-url">
+      <label>URL or path
+        <input id="f-url" type="text" placeholder="https://… , srt://… , rtmp://… , udp://@239.0.0.1:5000 , /path/file.wav">
+      </label>
+      <label class="check"><input id="f-rt" type="checkbox"> Read at playback speed (for on-demand files over HTTP)</label>
+    </div>
+    <div class="kind-device" hidden>
+      <label>Device
+        <select id="f-dev"><option>Loading…</option></select>
+      </label>
+      <label>…or wait for a device whose name contains <span class="hint">e.g. Blackmagic; starts when it's plugged in</span>
+        <input id="f-devname" type="text" placeholder="Blackmagic">
+      </label>
+    </div>
+    <div class="kind-ws" hidden>
+      <label>WebSocket URL
+        <input id="f-ws" type="text" placeholder="wss://host/path">
+      </label>
+      <label>Headers <span class="hint">one per line, e.g. Authorization: Bearer …</span>
+        <textarea id="f-headers" rows="2"></textarea>
+      </label>
+      <label>Message to send after connecting <span class="hint">optional</span>
+        <textarea id="f-init" rows="2" placeholder='{"event":"subscribe"}'></textarea>
+      </label>
+    </div>
+    <div class="kind-ingest" hidden>
+      <p class="hint">Send audio to <code id="ingest-url"></code> as binary messages, or JSON with base64 audio.
+        Senders can set the format in the URL instead, e.g. <code>?format=s16le&amp;rate=16000&amp;channels=1</code>.</p>
+    </div>
+    <div class="kind-socketio" hidden>
+      <label>STT server address
+        <input id="f-stt" type="text" value="http://192.168.2.62:80" placeholder="http://host:port">
+      </label>
+      <label class="check"><input id="f-stt-hq" type="checkbox"> Full quality (48 kHz stereo)</label>
+      <p class="hint">Off: the 16 kHz mono feed (<code>join_audio_stream</code> → <code>audio_chunk</code>) that
+        SongListener uses, so stereo correlation, true peak and anything above 8 kHz can't be measured. On: the
+        full-quality stream (<code>join_audio_stream_hq</code> → <code>audio_chunk_hq</code>). Either runs alongside
+        SongListener. The server only sends audio while transcription is running.</p>
+    </div>
+    <div class="kind-push" hidden>
+      <div class="row">
+        <label>Protocol
+          <select id="f-proto">
+            <option value="rtmp">RTMP</option>
+            <option value="srt">SRT</option>
+          </select>
+        </label>
+        <label>Port
+          <input id="f-port" type="number" min="1" max="65535" placeholder="1935">
+        </label>
+      </div>
+      <label>Stream key
+        <input id="f-key" type="text" value="meter">
+      </label>
+      <div class="howto">
+        <div>Set the encoder's streaming destination to a custom server:</div>
+        <div class="kv"><span>Server URL</span><code id="push-url">…</code></div>
+        <div class="kv" id="push-key-row"><span>Stream key</span><code id="push-key">…</code></div>
+        <p class="hint">ATEM Mini Pro / Extreme and Web Presenter: ATEM Software Control → Output → Live Stream
+          (or Web Presenter Setup), using a custom RTMP platform. The meter only listens; to keep streaming to
+          YouTube etc. at the same time, meter the ATEM's USB webcam output as an <b>Audio device</b> instead.</p>
+        <p class="hint" id="push-warn"></p>
+      </div>
+    </div>
+    <div class="kind-ws kind-ingest" hidden>
+      <div class="row">
+        <label>Audio encoding
+          <select id="f-fmt">
+            <option value="s16le">PCM 16-bit (linear16)</option>
+            <option value="f32le">PCM 32-bit float</option>
+            <option value="mulaw">μ-law (Twilio, telephony)</option>
+            <option value="alaw">A-law</option>
+            <option value="auto">Auto: WAV / WebM / Ogg / MP3 …</option>
+          </select>
+        </label>
+        <label>Sample rate
+          <select id="f-rate">
+            <option>8000</option><option selected>16000</option><option>22050</option><option>24000</option>
+            <option>44100</option><option>48000</option>
+          </select>
+        </label>
+      </div>
+      <label>JSON audio field <span class="hint">for text messages; auto finds audio, media.payload, data…</span>
+        <input id="f-json" type="text" value="auto">
+      </label>
+    </div>
+    <label>Channels
+      <select id="f-ch">
+        <option value="0">Auto (follow source)</option>
+        <option value="1">Mono</option>
+        <option value="2">Stereo</option>
+        <option value="6">5.1 (L R C LFE Ls Rs)</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button id="f-ok" value="ok" class="primary">Start monitoring</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
