@@ -396,7 +396,7 @@ function drawSpectrum() {
   ctx.font = "10px ui-sans-serif, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (let db = hi; db >= lo; db -= 15) {
+  for (let db = hi; db >= lo; db -= 10) {
     ctx.fillStyle = C.line;
     ctx.fillRect(left, Math.round(y(db)), w - left, 1);
     ctx.fillStyle = C.muted;
