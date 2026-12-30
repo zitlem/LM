@@ -379,12 +379,53 @@ async def index(request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC / "index.html")
 
 
+async def simple_page(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(STATIC / "simple.html")
+
+
+async def history_page(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(STATIC / "history.html")
+
+
+async def get_log_days(request: web.Request) -> web.Response:
+    d = request.app["monitor"].log_dir
+    days = sorted((p.stem[9:] for p in d.glob("loudness-*.csv")), reverse=True) if d else []
+    return web.json_response({"days": days})
+
+
+def read_log(path: Path) -> dict:
+    num = lambda v: float(v) if v else None
+    rows, integrated = [], None
+    with path.open(newline="") as f:
+        for r in csv.DictReader(f):
+            try:
+                t = int(datetime.fromisoformat(r["time"]).timestamp())
+                rows.append([t, num(r["momentary_max"]), num(r["short_term"])])
+                integrated = num(r["integrated"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    return {"rows": rows, "integrated": integrated}
+
+
+async def get_log(request: web.Request) -> web.Response:
+    d = request.app["monitor"].log_dir
+    day = request.match_info["day"]
+    path = d / f"loudness-{day}.csv" if d else None
+    if not path or not path.is_file():
+        return web.json_response({"error": "no log for that day"}, status=404)
+    return web.json_response(await asyncio.to_thread(read_log, path))
+
+
 def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False) -> web.Application:
     app = web.Application(middlewares=[control_guard])
     app["monitor"] = mon
     app["ingest_token"] = ingest_token
     app["remote_control"] = remote_control
     app.router.add_get("/", index)
+    app.router.add_get("/simple", simple_page)
+    app.router.add_get("/history", history_page)
+    app.router.add_get("/api/logs", get_log_days)
+    app.router.add_get(r"/api/logs/{day:\d{4}-\d{2}-\d{2}}", get_log)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/ingest", ingest_handler)
     app.router.add_get("/api/status", get_status)
