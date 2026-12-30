@@ -144,3 +144,5 @@ a.btn {
   border-radius: 6px; padding: 6px 10px; font-size: 13px; text-decoration: none;
 }
 a.btn:hover { border-color: #3a414c; }
+
+#set-form label { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--muted); }

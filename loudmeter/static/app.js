@@ -385,10 +385,13 @@ function drawScope() {
   }
 }
 
+let specFloor = -90;
+try { specFloor = +localStorage.getItem("specFloor") || -90; } catch {}
+
 function drawSpectrum() {
   const [ctx, w, h] = fit($("spectrum"));
   const spec = last?.reading?.spectrum;
-  const lo = -90, hi = 0, left = 28, bottom = h - 16, top = 4;
+  const lo = specFloor, hi = 0, left = 28, bottom = h - 16, top = 4;
   const y = (db) => top + (1 - (Math.max(lo, Math.min(hi, db)) - lo) / (hi - lo)) * (bottom - top);
   ctx.font = "10px ui-sans-serif, sans-serif";
   ctx.textAlign = "right";
@@ -581,6 +584,25 @@ $("dlg").addEventListener("close", () => {
   history = [];
   post("/api/source", body).then(async (res) => {
     if (!res.ok) alert((await res.json()).error || "Could not start that source");
+  });
+});
+
+$("btn-settings").onclick = () => {
+  $("s-mode").value = last?.history_mode || "always";
+  $("s-url").value = last?.stt_url || "";
+  $("s-floor").value = String(specFloor);
+  const locked = document.body.classList.contains("view-only");
+  $("s-mode").disabled = $("s-url").disabled = locked;
+  $("set-dlg").returnValue = "";
+  $("set-dlg").showModal();
+};
+$("set-dlg").addEventListener("close", () => {
+  if ($("set-dlg").returnValue !== "ok") return;
+  specFloor = +$("s-floor").value;
+  try { localStorage.setItem("specFloor", specFloor); } catch {}
+  if (document.body.classList.contains("view-only")) return;
+  post("/api/settings", { history_mode: $("s-mode").value, stt_url: $("s-url").value }).then(async (res) => {
+    if (!res.ok) alert((await res.json()).error);
   });
 });
 

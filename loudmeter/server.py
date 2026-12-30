@@ -40,6 +40,8 @@ class Monitor:
         self.history: deque[list] = deque(maxlen=HISTORY_SECONDS)  # [t, M max, S, TP max] per second
         self._second: dict | None = None
         self.recording = True  # False pauses the history graph and CSV log
+        self.history_mode = "always"  # or "stt": record only while transcribing
+        self.stt_url = "http://127.0.0.1:80"
         self._quiet_since: float | None = None
         self.alarms: dict[str, bool] = {"silence": False, "no_signal": False}
 
@@ -51,7 +53,7 @@ class Monitor:
             return {}
 
     def save_state(self) -> None:
-        state = {"preset": self.preset["id"]}
+        state = {"preset": self.preset["id"], "history_mode": self.history_mode, "stt_url": self.stt_url}
         if self.source:
             state["source"] = self.source.cfg.to_dict()
         try:
@@ -99,6 +101,8 @@ class Monitor:
             "source": self.source.info() if self.source else None,
             "preset": self.preset,
             "presets": presets.PRESETS,
+            "history_mode": self.history_mode,
+            "stt_url": self.stt_url,
             "alarms": self.alarms,
         }
 
@@ -190,16 +194,19 @@ async def broadcaster(app: web.Application) -> None:
         await asyncio.sleep(max(0.0, FRAME_INTERVAL - (loop.time() - started)))
 
 
-async def follow_stt(mon: Monitor, url: str) -> None:
-    """Record history only while the STT server says it is transcribing."""
-    url = url.rstrip("/") + "/api/transcription/status"
+async def follow_stt(mon: Monitor) -> None:
+    """In "stt" mode, record history only while the STT server says it is transcribing."""
     async with ClientSession(timeout=ClientTimeout(total=3)) as session:
         while True:
-            try:
-                async with session.get(url) as res:
-                    mon.recording = bool((await res.json())["state"].get("running"))
-            except Exception:
-                mon.recording = False
+            running = True
+            if mon.history_mode == "stt":
+                try:
+                    url = mon.stt_url.rstrip("/") + "/api/transcription/status"
+                    async with session.get(url) as res:
+                        running = bool((await res.json())["state"].get("running"))
+                except Exception:
+                    running = False
+            mon.recording = running or mon.history_mode != "stt"
             await asyncio.sleep(2)
 
 
@@ -360,6 +367,17 @@ async def post_preset(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def post_settings(request: web.Request) -> web.Response:
+    body = await request.json()
+    mon: Monitor = request.app["monitor"]
+    mode, url = body.get("history_mode"), str(body.get("stt_url", "")).strip()
+    if mode not in ("always", "stt") or not url.startswith(("http://", "https://")):
+        return web.json_response({"error": "STT address must start with http:// or https://"}, status=400)
+    mon.history_mode, mon.stt_url = mode, url
+    mon.save_state()
+    return web.json_response({"ok": True})
+
+
 async def post_reset(request: web.Request) -> web.Response:
     request.app["monitor"].reset()
     return web.json_response({"ok": True})
@@ -431,8 +449,7 @@ async def get_log(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(read_log, path))
 
 
-def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False,
-             history_follows: str = "") -> web.Application:
+def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False) -> web.Application:
     app = web.Application(middlewares=[control_guard])
     app["monitor"] = mon
     app["ingest_token"] = ingest_token
@@ -450,20 +467,19 @@ def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False,
     app.router.add_get("/api/whoami", get_whoami)
     app.router.add_post("/api/source", post_source)
     app.router.add_post("/api/preset", post_preset)
+    app.router.add_post("/api/settings", post_settings)
     app.router.add_post("/api/reset", post_reset)
     app.router.add_post("/api/reset-warning", post_reset_warning)
     app.router.add_static("/static", STATIC)
 
     async def start_bg(app):
         app["broadcaster"] = asyncio.create_task(broadcaster(app))
-        if history_follows:
-            mon.recording = False
-            app["follower"] = asyncio.create_task(follow_stt(mon, history_follows))
+        mon.recording = mon.history_mode != "stt"
+        app["follower"] = asyncio.create_task(follow_stt(mon))
 
     async def stop_bg(app):
         app["broadcaster"].cancel()
-        if "follower" in app:
-            app["follower"].cancel()
+        app["follower"].cancel()
         if mon.source:
             await asyncio.to_thread(mon.source.stop)
 
@@ -505,7 +521,7 @@ def main() -> None:
                    help="let other machines change source/preset/reset (default: they can only view)")
     p.add_argument("--log-dir", type=Path, help="write a per-second CSV loudness log here")
     p.add_argument("--history-follows", metavar="URL", default="",
-                   help="record history only while the STT server at URL is transcribing")
+                   help="default to recording history only while this STT server transcribes")
     p.add_argument("--silence-db", type=float, default=-60.0, help="silence alarm threshold, LUFS short-term")
     p.add_argument("--silence-seconds", type=float, default=10.0)
     p.add_argument("--state", type=Path, default=Path.home() / ".config" / "loudmeter" / "state.json",
@@ -524,6 +540,11 @@ def main() -> None:
     mon = Monitor(args.state, args.log_dir, args.silence_db, args.silence_seconds)
     state = mon.load_state()
     mon.preset = presets.get(args.preset or state.get("preset", presets.DEFAULT_PRESET))
+
+    if args.history_follows:
+        mon.history_mode, mon.stt_url = "stt", args.history_follows
+    mon.history_mode = state.get("history_mode", mon.history_mode)  # the Settings menu wins
+    mon.stt_url = state.get("stt_url", mon.stt_url)
 
     ws_opts = dict(format=args.format, json_path=args.json_path, channels=args.channels, sample_rate=args.rate)
     if args.url or args.device:
@@ -555,7 +576,7 @@ def main() -> None:
         for ip in lan_addresses():
             print(f"  on the network: http://{ip}:{args.port}"
                   + ("" if args.allow_remote_control else "  (view-only from other machines)"), flush=True)
-    web.run_app(make_app(mon, args.ingest_token, args.allow_remote_control, args.history_follows), host=args.host, port=args.port, print=None)
+    web.run_app(make_app(mon, args.ingest_token, args.allow_remote_control), host=args.host, port=args.port, print=None)
 
 
 if __name__ == "__main__":

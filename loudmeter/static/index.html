@@ -19,6 +19,7 @@
     <select id="preset" aria-label="Target preset"></select>
     <button type="button" onclick="location.href='/history'">History</button>
     <button type="button" onclick="location.href='/simple'">Compact</button>
+    <button id="btn-settings">Settings</button>
     <button id="btn-source">Source…</button>
     <button id="btn-reset" title="Restart integrated loudness, LRA and maxima">Reset</button>
     <button id="btn-reset-warning" title="Clear the true-peak maximum and warning">Reset warning</button>
@@ -186,6 +187,29 @@
     <div class="actions">
       <button value="cancel" formnovalidate>Cancel</button>
       <button id="f-ok" value="ok" class="primary">Start monitoring</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="set-dlg">
+  <form method="dialog" id="set-form">
+    <h3>Settings</h3>
+    <label>History recording
+      <select id="s-mode">
+        <option value="always">Continuously</option>
+        <option value="stt">Only while STT is transcribing</option>
+      </select>
+    </label>
+    <label>STT server address <input id="s-url" type="text"></label>
+    <label>Spectrum floor (dBFS, this browser only)
+      <select id="s-floor">
+        <option>-60</option><option>-70</option><option>-80</option><option>-90</option>
+        <option>-100</option><option>-120</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button value="cancel">Cancel</button>
+      <button value="ok" class="primary">Save</button>
     </div>
   </form>
 </dialog>
