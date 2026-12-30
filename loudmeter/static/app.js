@@ -8,7 +8,10 @@ const C = {
 };
 
 const CH_NAMES = { 1: ["M"], 2: ["L", "R"], 5: ["L", "R", "C", "Ls", "Rs"], 6: ["L", "R", "C", "LFE", "Ls", "Rs"] };
-const BAR_MIN = -60, BAR_MAX = 3;
+const BAR_MAX = 3;
+const saved = (key, def) => { try { return +localStorage.getItem(key) || def; } catch { return def; } };
+let BAR_MIN = saved("barFloor", -60);
+let histFloor = saved("histFloor", 0); // 0 = follow the target
 const FALL_DB_PER_S = 20 / 1.7; // IEC 60268-10 type I return
 const HOLD_S = 2;
 
@@ -180,7 +183,7 @@ function drawBars(dt) {
   ctx.fillStyle = C.muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (const db of [3, 0, -3, -6, -10, -15, -20, -30, -40, -50, -60]) {
+  for (const db of [3, 0, -3, -6, -10, -15, -20, -30, -40, -50, -60, -70, -80, -90].filter((v) => v >= BAR_MIN)) {
     ctx.fillText(db > 0 ? "+" + db : db, scaleW - 4, y(db));
     ctx.fillStyle = C.line;
     ctx.fillRect(scaleW, Math.round(y(db)), w - scaleW, 1);
@@ -267,7 +270,7 @@ function drawHistory() {
   const [ctx, w, h] = fit($("history"));
   const p = preset();
   const left = 34, right = w - 4, top = 6, bottom = h - 18;
-  const lo = p.target - 24, hi = p.target + 12;
+  const lo = histFloor || p.target - 24, hi = p.target + 12;
   const now = last ? last.t : Date.now() / 1000;
   const t0 = now - histRange;
   const x = (t) => left + ((t - t0) / histRange) * (right - left);
@@ -547,6 +550,8 @@ $("btn-source").onclick = () => {
   }
   $("s-mode").value = last?.history_mode || "always";
   $("s-floor").value = String(specFloor);
+  $("s-bar").value = String(BAR_MIN);
+  $("s-hist").value = String(histFloor);
   $("dlg").returnValue = "";
   syncKind();
   $("dlg").showModal();
@@ -593,6 +598,10 @@ $("dlg").addEventListener("close", () => {
 $("dlg").addEventListener("close", () => {
   if (!["ok", "settings"].includes($("dlg").returnValue)) return;
   specFloor = +$("s-floor").value;
+  BAR_MIN = +$("s-bar").value;
+  histFloor = +$("s-hist").value;
+  bars = [];
+  try { localStorage.setItem("barFloor", BAR_MIN); localStorage.setItem("histFloor", histFloor); } catch {}
   try { localStorage.setItem("specFloor", specFloor); } catch {}
   if (document.body.classList.contains("view-only")) return;
   post("/api/settings", { history_mode: $("s-mode").value }).then(async (res) => {
