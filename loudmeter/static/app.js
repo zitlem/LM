@@ -545,6 +545,10 @@ $("btn-source").onclick = () => {
     $("f-ch").value = String(cfg.channels || 0);
     $("f-rt").checked = !!cfg.realtime;
   }
+  $("s-mode").value = last?.history_mode || "always";
+  $("s-url").value = last?.stt_url || "";
+  $("s-floor").value = String(specFloor);
+  $("dlg").returnValue = "";
   syncKind();
   $("dlg").showModal();
 };
@@ -587,17 +591,8 @@ $("dlg").addEventListener("close", () => {
   });
 });
 
-$("btn-settings").onclick = () => {
-  $("s-mode").value = last?.history_mode || "always";
-  $("s-url").value = last?.stt_url || "";
-  $("s-floor").value = String(specFloor);
-  const locked = document.body.classList.contains("view-only");
-  $("s-mode").disabled = $("s-url").disabled = locked;
-  $("set-dlg").returnValue = "";
-  $("set-dlg").showModal();
-};
-$("set-dlg").addEventListener("close", () => {
-  if ($("set-dlg").returnValue !== "ok") return;
+$("dlg").addEventListener("close", () => {
+  if (!["ok", "settings"].includes($("dlg").returnValue)) return;
   specFloor = +$("s-floor").value;
   try { localStorage.setItem("specFloor", specFloor); } catch {}
   if (document.body.classList.contains("view-only")) return;

@@ -401,7 +401,10 @@ async def control_guard(request: web.Request, handler):
     """Viewers on other machines get a read-only meter unless --allow-remote-control is set."""
     if request.method == "POST" and request.path.startswith("/api/") and not can_control(request):
         return web.json_response({"error": "view-only: settings can be changed on the meter machine"}, status=403)
-    return await handler(request)
+    res = await handler(request)
+    if request.path == "/" or request.path.startswith("/static/"):
+        res.headers["Cache-Control"] = "no-cache"  # so updates show without a hard refresh
+    return res
 
 
 async def get_whoami(request: web.Request) -> web.Response:
