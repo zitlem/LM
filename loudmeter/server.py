@@ -42,6 +42,7 @@ class Monitor:
         self.recording = True  # False pauses the history graph and CSV log
         self.history_mode = "always"  # or "stt": record only while transcribing
         self.stt_url = "http://127.0.0.1:80"
+        self.floors = {"bar": -60, "hist": 0, "spec": -90}  # graph floors; hist 0 = follow target
         self._quiet_since: float | None = None
         self.alarms: dict[str, bool] = {"silence": False, "no_signal": False}
 
@@ -53,7 +54,8 @@ class Monitor:
             return {}
 
     def save_state(self) -> None:
-        state = {"preset": self.preset["id"], "history_mode": self.history_mode, "stt_url": self.stt_url}
+        state = {"preset": self.preset["id"], "history_mode": self.history_mode, "stt_url": self.stt_url,
+                 "floors": self.floors}
         if self.source:
             state["source"] = self.source.cfg.to_dict()
         try:
@@ -105,6 +107,7 @@ class Monitor:
             "presets": presets.PRESETS,
             "history_mode": self.history_mode,
             "stt_url": self.stt_url,
+            "floors": self.floors,
             "alarms": self.alarms,
         }
 
@@ -376,6 +379,9 @@ async def post_settings(request: web.Request) -> web.Response:
     if mode not in ("always", "stt"):
         return web.json_response({"error": "unknown history mode"}, status=400)
     mon.history_mode = mode
+    for key, value in (body.get("floors") or {}).items():
+        if key in mon.floors and type(value) is int and -120 <= value <= 0:
+            mon.floors[key] = value
     mon.save_state()
     return web.json_response({"ok": True})
 
@@ -550,6 +556,7 @@ def main() -> None:
         mon.history_mode, mon.stt_url = "stt", args.history_follows
     mon.history_mode = state.get("history_mode", mon.history_mode)  # the Settings menu wins
     mon.stt_url = state.get("stt_url", mon.stt_url)
+    mon.floors.update(state.get("floors", {}))
     saved = state.get("source") or {}
     if saved.get("kind") == "socketio":
         mon.stt_url = saved["target"]

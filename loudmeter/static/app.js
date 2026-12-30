@@ -9,9 +9,8 @@ const C = {
 
 const CH_NAMES = { 1: ["M"], 2: ["L", "R"], 5: ["L", "R", "C", "Ls", "Rs"], 6: ["L", "R", "C", "LFE", "Ls", "Rs"] };
 const BAR_MAX = 3;
-const saved = (key, def) => { try { return +localStorage.getItem(key) || def; } catch { return def; } };
-let BAR_MIN = saved("barFloor", -60);
-let histFloor = saved("histFloor", 0); // 0 = follow the target
+let BAR_MIN = -60;
+let histFloor = 0; // 0 = follow the target
 const FALL_DB_PER_S = 20 / 1.7; // IEC 60268-10 type I return
 const HOLD_S = 2;
 
@@ -68,6 +67,10 @@ function connect() {
 
 function onFrame(f) {
   last = f;
+  if (f.floors) { // shared by everyone, set on the server
+    if (f.floors.bar !== BAR_MIN) bars = [];
+    ({ bar: BAR_MIN, hist: histFloor, spec: specFloor } = f.floors);
+  }
   const r = f.reading;
   if (presetId !== f.preset.id) fillPresets(f.presets, f.preset.id);
 
@@ -389,7 +392,6 @@ function drawScope() {
 }
 
 let specFloor = -90;
-try { specFloor = +localStorage.getItem("specFloor") || -90; } catch {}
 
 function drawSpectrum() {
   const [ctx, w, h] = fit($("spectrum"));
@@ -597,14 +599,11 @@ $("dlg").addEventListener("close", () => {
 
 $("dlg").addEventListener("close", () => {
   if (!["ok", "settings"].includes($("dlg").returnValue)) return;
-  specFloor = +$("s-floor").value;
-  BAR_MIN = +$("s-bar").value;
-  histFloor = +$("s-hist").value;
-  bars = [];
-  try { localStorage.setItem("barFloor", BAR_MIN); localStorage.setItem("histFloor", histFloor); } catch {}
-  try { localStorage.setItem("specFloor", specFloor); } catch {}
   if (document.body.classList.contains("view-only")) return;
-  post("/api/settings", { history_mode: $("s-mode").value }).then(async (res) => {
+  post("/api/settings", {
+    history_mode: $("s-mode").value,
+    floors: { bar: +$("s-bar").value, hist: +$("s-hist").value, spec: +$("s-floor").value },
+  }).then(async (res) => {
     if (!res.ok) alert((await res.json()).error);
   });
 });
