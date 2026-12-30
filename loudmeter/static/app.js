@@ -546,7 +546,6 @@ $("btn-source").onclick = () => {
     $("f-rt").checked = !!cfg.realtime;
   }
   $("s-mode").value = last?.history_mode || "always";
-  $("s-url").value = last?.stt_url || "";
   $("s-floor").value = String(specFloor);
   $("dlg").returnValue = "";
   syncKind();
@@ -596,7 +595,7 @@ $("dlg").addEventListener("close", () => {
   specFloor = +$("s-floor").value;
   try { localStorage.setItem("specFloor", specFloor); } catch {}
   if (document.body.classList.contains("view-only")) return;
-  post("/api/settings", { history_mode: $("s-mode").value, stt_url: $("s-url").value }).then(async (res) => {
+  post("/api/settings", { history_mode: $("s-mode").value }).then(async (res) => {
     if (!res.ok) alert((await res.json()).error);
   });
 });

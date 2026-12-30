@@ -70,6 +70,8 @@ class Monitor:
         self.history.clear()
         self.source = Source(cfg, self._on_format, self._on_audio)
         self.source.start()
+        if cfg.kind == "socketio":
+            self.stt_url = cfg.target  # history follows the same STT server
         self.save_state()
 
     def set_preset(self, preset_id: str) -> None:
@@ -370,10 +372,10 @@ async def post_preset(request: web.Request) -> web.Response:
 async def post_settings(request: web.Request) -> web.Response:
     body = await request.json()
     mon: Monitor = request.app["monitor"]
-    mode, url = body.get("history_mode"), str(body.get("stt_url", "")).strip()
-    if mode not in ("always", "stt") or not url.startswith(("http://", "https://")):
-        return web.json_response({"error": "STT address must start with http:// or https://"}, status=400)
-    mon.history_mode, mon.stt_url = mode, url
+    mode = body.get("history_mode")
+    if mode not in ("always", "stt"):
+        return web.json_response({"error": "unknown history mode"}, status=400)
+    mon.history_mode = mode
     mon.save_state()
     return web.json_response({"ok": True})
 
@@ -548,6 +550,9 @@ def main() -> None:
         mon.history_mode, mon.stt_url = "stt", args.history_follows
     mon.history_mode = state.get("history_mode", mon.history_mode)  # the Settings menu wins
     mon.stt_url = state.get("stt_url", mon.stt_url)
+    saved = state.get("source") or {}
+    if saved.get("kind") == "socketio":
+        mon.stt_url = saved["target"]
 
     ws_opts = dict(format=args.format, json_path=args.json_path, channels=args.channels, sample_rate=args.rate)
     if args.url or args.device:
