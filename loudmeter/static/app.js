@@ -235,20 +235,18 @@ function drawBars(dt) {
 }
 
 function drawLoudBar() {
-  // EBU "+9" scale relative to the target: -18 … +9 LU
+  // same LUFS range as the History graph
   const [ctx, w, h] = fit($("loudbar"));
   const r = last?.reading, p = preset();
-  const lo = -18, hi = 9, top = 6, bottom = h - 18;
+  const lo = histFloor || p.target - 24, hi = p.target + 12, top = 6, bottom = h - 18;
   const y = (lu) => top + (1 - (Math.max(lo, Math.min(hi, lu)) - lo) / (hi - lo)) * (bottom - top);
   ctx.font = "10px ui-sans-serif, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (let lu = hi; lu >= lo; lu -= 3) {
-    ctx.fillStyle = lu === 0 ? C.text : C.muted;
-    ctx.fillText(lu > 0 ? "+" + lu : lu, 24, y(lu));
-  }
+  ctx.fillStyle = C.muted;
+  for (let l = Math.ceil(lo / 6) * 6; l <= hi; l += 6) ctx.fillText(l, 24, y(l));
   ctx.fillStyle = "rgba(62,207,110,.12)";
-  ctx.fillRect(28, y(p.tolerance), w - 28, y(-p.tolerance) - y(p.tolerance));
+  ctx.fillRect(28, y(p.target + p.tolerance), w - 28, y(p.target - p.tolerance) - y(p.target + p.tolerance));
 
   const cols = [["M", r?.momentary], ["S", r?.short_term]];
   const bw = (w - 28 - 18) / 2;
@@ -260,13 +258,13 @@ function drawLoudBar() {
     if (v !== null && v !== undefined) {
       const lu = v - p.target;
       ctx.fillStyle = lu > p.tolerance ? C.high : lu < -p.tolerance ? C.low : C.ok;
-      ctx.fillRect(x, y(lu), bw, bottom - y(lu));
+      ctx.fillRect(x, y(v), bw, bottom - y(v));
     }
     ctx.fillStyle = C.muted;
     ctx.fillText(name, x + bw / 2, bottom + 10);
   });
   ctx.fillStyle = C.text;
-  ctx.fillRect(28, Math.round(y(0)), w - 28, 1);
+  ctx.fillRect(28, Math.round(y(p.target)), w - 28, 1);
 }
 
 function drawHistory() {
@@ -338,7 +336,27 @@ function drawHistory() {
   // true-peak overs
   ctx.fillStyle = C.high;
   for (const [t, , , tp] of pts) if (tp !== null && tp > p.max_tp) ctx.fillRect(x(t), top, 2, 6);
+
+  if (histX === null || histX < left || histX > right) return;
+  let near = null;
+  for (const pt of pts) if (!near || Math.abs(x(pt[0]) - histX) < Math.abs(x(near[0]) - histX)) near = pt;
+  if (!near || Math.abs(x(near[0]) - histX) > 12) return;
+  const [t, m, s, tp] = near;
+  const text = `${new Date(t * 1000).toTimeString().slice(0, 8)}   S ${fmt(s)}   M ${fmt(m)} LUFS   TP ${fmt(tp)} dBTP`;
+  ctx.fillStyle = C.muted;
+  ctx.fillRect(Math.round(x(t)), top, 1, bottom - top);
+  const tw = ctx.measureText(text).width + 12;
+  const bx = Math.max(left, Math.min(right - tw, x(t) - tw / 2));
+  ctx.fillStyle = "rgba(11,13,16,.92)";
+  ctx.fillRect(bx, top, tw, 20);
+  ctx.fillStyle = C.text;
+  ctx.textAlign = "left";
+  ctx.fillText(text, bx + 6, top + 10);
 }
+
+let histX = null; // pointer position over the History graph
+for (const ev of ["pointermove", "pointerdown"]) $("history").addEventListener(ev, (e) => { histX = e.offsetX; });
+$("history").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") histX = null; });
 
 let scopeGain = 1;
 function drawScope() {

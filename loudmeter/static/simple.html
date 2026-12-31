@@ -33,7 +33,9 @@
 let target = -23, tol = 1;
 // rows: [epochSeconds, momentary, shortTerm]
 let histFloor = 0;
+let px = null, shown = null; // pointer position, last drawn data
 function draw(rows, t0, t1) {
+  shown = [rows, t0, t1];
   const c = document.getElementById("g"), dpr = devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
   c.width = w * dpr; c.height = h * dpr;
@@ -71,7 +73,21 @@ function draw(rows, t0, t1) {
     prev = p[0];
   }
   x2.stroke();
+  if (px === null) return;
+  let near = null;
+  for (const [k, p] of cols) if (!near || Math.abs(k - px) < Math.abs(near[0] - px)) near = [k, p];
+  if (!near || Math.abs(near[0] - px) > 12) return;
+  const [k, [t, m, s]] = near, f = (v) => v === null ? "–" : v.toFixed(1);
+  const text = `${new Date(t * 1000).toTimeString().slice(0, 8)}  S ${f(s)}  M ${f(m)}`;
+  x2.fillStyle = "#8a93a1"; x2.fillRect(k, T, 1, B - T);
+  const tw = x2.measureText(text).width + 12, bx = Math.max(L, Math.min(R - tw, k - tw / 2));
+  x2.fillStyle = "rgba(11,13,16,.92)"; x2.fillRect(bx, T, tw, 20);
+  x2.fillStyle = "#e6e9ee"; x2.textAlign = "left"; x2.fillText(text, bx + 6, T + 10);
 }
+for (const ev of ["pointermove", "pointerdown"]) document.addEventListener(ev, (e) => {
+  if (e.target.id !== "g" || !shown) return;
+  px = e.offsetX; draw(...shown);
+});
 
 let rows = [], range = 600, now = Date.now() / 1000, drawn = 0;
 const $ = (id) => document.getElementById(id);
