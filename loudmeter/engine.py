@@ -181,6 +181,25 @@ class Meter:
             self.tp_max = np.zeros(self.channels)
             self.frames = 0
 
+    def dump_integration(self) -> dict:
+        """Everything behind integrated loudness, LRA and maxima, as plain JSON types."""
+        with self.lock:
+            hist = lambda h: {int(i): [int(h.count[i]), float(h.energy[i])] for i in np.nonzero(h.count)[0]}
+            return {"i": hist(self.hist_i), "lra": hist(self.hist_lra), "frames_s": self.frames / self.fs,
+                    "max_m": _num(self.max_momentary), "max_s": _num(self.max_short_term),
+                    "tp": self.tp_max.tolist()}
+
+    def restore_integration(self, d: dict) -> None:
+        with self.lock:
+            for h, key in ((self.hist_i, "i"), (self.hist_lra, "lra")):
+                for i, (count, energy) in d[key].items():
+                    h.count[int(i)], h.energy[int(i)] = count, energy
+            self.frames = int(d["frames_s"] * self.fs)
+            self.max_momentary = float("-inf") if d["max_m"] is None else d["max_m"]
+            self.max_short_term = float("-inf") if d["max_s"] is None else d["max_s"]
+            if len(d["tp"]) == self.channels:
+                self.tp_max = np.array(d["tp"], dtype=float)
+
     def reset_true_peak(self) -> None:
         """Clear the held true-peak maximum without restarting other measurements."""
         with self.lock:

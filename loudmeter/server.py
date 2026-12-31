@@ -7,6 +7,7 @@ import asyncio
 import csv
 import json
 import logging
+import re
 import socket
 import time
 from collections import deque
@@ -44,6 +45,9 @@ class Monitor:
         self.stt_url = "http://127.0.0.1:80"
         self.floors = {"bar": -60, "hist": 0, "spec": -90}  # graph floors; hist 0 = follow target
         self._quiet_since: float | None = None
+        self.session: str | None = None  # STT session id; readings are kept per session
+        self.history_dirty = False  # browsers need the history resent
+        self._reset_at = 0.0
         self.alarms: dict[str, bool] = {"silence": False, "no_signal": False}
 
     # --- persistent state -------------------------------------------------
@@ -64,12 +68,78 @@ class Monitor:
         except OSError as exc:
             log.warning("could not save state: %s", exc)
 
+    # --- sessions -------------------------------------------------------------
+    def set_session(self, sid: str | None) -> None:
+        sid = re.sub(r"[^A-Za-z0-9_.-]", "_", sid) if sid else None
+        if sid == self.session:
+            return
+        self.save_session()
+        self.session = sid
+        if sid is None:
+            return
+        log.info("STT session %s", sid)
+        self.history.clear()
+        self._second = None
+        self._reset_at = 0.0
+        if self.meter:
+            self.meter.reset_integration()
+            self.meter.reset_true_peak()
+        self.alarms["true_peak"] = False
+        self._restore_session(self.meter)
+        self._load_history()
+
+    def _session_file(self) -> Path | None:
+        return self.log_dir / f"loudness-{self.session}.state.json" if self.log_dir and self.session else None
+
+    def save_session(self) -> None:
+        """Keep the running totals so a meter restart can carry on the same session."""
+        path = self._session_file()
+        if not path or not self.meter or not self.recording:
+            return
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"reset_at": self._reset_at, **self.meter.dump_integration()}))
+            tmp.replace(path)
+        except OSError as exc:
+            log.warning("could not save session: %s", exc)
+
+    def _restore_session(self, meter: Meter | None) -> None:
+        path = self._session_file()
+        if not path or not path.is_file():
+            return
+        try:
+            data = json.loads(path.read_text())
+            self._reset_at = data["reset_at"]
+            if meter:
+                meter.restore_integration(data)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("could not restore session: %s", exc)
+
+    def _load_history(self) -> None:
+        path = self.log_dir / f"loudness-{self.session}.csv" if self.log_dir and self.session else None
+        self.history_dirty = True
+        if not path or not path.is_file():
+            return
+        num = lambda v: float(v) if v else None
+        with path.open(newline="") as f:
+            for r in csv.DictReader(f):
+                try:
+                    t = int(datetime.fromisoformat(r["time"]).timestamp())
+                    if t > self._reset_at:
+                        self.history.append([t, num(r["momentary_max"]), num(r["short_term"]),
+                                             num(r["true_peak_max"])])
+                except (KeyError, TypeError, ValueError):
+                    continue
+
     # --- control ------------------------------------------------------------
     def set_source(self, cfg: SourceConfig) -> None:
         if self.source:
             self.source.stop()
+        self.save_session()
         self.meter = None
         self.history.clear()
+        self._load_history()
         self.source = Source(cfg, self._on_format, self._on_audio)
         self.source.start()
         if cfg.kind == "socketio":
@@ -84,6 +154,8 @@ class Monitor:
         if self.meter:
             self.meter.reset_integration()
         self.history.clear()
+        self._reset_at = time.time()
+        self.save_session()
 
     def reset_warning(self) -> None:
         if self.meter:
@@ -92,7 +164,10 @@ class Monitor:
 
     def _on_format(self, rate: int, channels: int) -> None:
         log.info("format: %d Hz, %d channels", rate, channels)
-        self.meter = Meter(rate, channels)
+        self.save_session()
+        meter = Meter(rate, channels)
+        self._restore_session(meter)
+        self.meter = meter
 
     def _on_audio(self, frames) -> None:
         meter = self.meter
@@ -143,6 +218,8 @@ class Monitor:
                 row = [cur["t"], cur["m"], cur["s"], cur["tp"]]
                 self.history.append(row)
                 self._log(row, r)
+                if cur["t"] % 5 == 0:
+                    self.save_session()
             cur = self._second = {"t": sec, "m": None, "s": None, "tp": None}
         cur["m"] = _max(cur["m"], r["momentary"])
         cur["s"] = r["short_term"]
@@ -152,7 +229,7 @@ class Monitor:
         if not self.log_dir:
             return
         stamp = datetime.fromtimestamp(row[0])
-        path = self.log_dir / f"loudness-{stamp:%Y-%m-%d}.csv"
+        path = self.log_dir / f"loudness-{self.session or stamp.strftime('%Y-%m-%d')}.csv"
         new = not path.exists()
         try:
             self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -186,6 +263,13 @@ async def broadcaster(app: web.Application) -> None:
         started = loop.time()
         try:
             msg = _json({"type": "frame", **mon.frame()})
+            if mon.history_dirty:
+                mon.history_dirty = False
+                for ws in list(mon.clients):
+                    try:
+                        await ws.send_str(_json({"type": "history", "rows": list(mon.history)}))
+                    except (ConnectionError, RuntimeError):
+                        mon.clients.discard(ws)
             for ws in list(mon.clients):
                 if ws.closed:
                     mon.clients.discard(ws)
@@ -208,9 +292,14 @@ async def follow_stt(mon: Monitor) -> None:
                 try:
                     url = mon.stt_url.rstrip("/") + "/api/transcription/status"
                     async with session.get(url) as res:
-                        running = bool((await res.json())["state"].get("running"))
+                        state = (await res.json())["state"]
+                        running = bool(state.get("running"))
+                        if running and state.get("session_id"):
+                            mon.set_session(state["session_id"])
                 except Exception:
                     running = False
+            if mon.history_mode != "stt":
+                mon.set_session(None)
             mon.recording = running or mon.history_mode != "stt"
             await asyncio.sleep(2)
 
@@ -469,7 +558,7 @@ def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False)
     app.router.add_get("/simple", simple_page)
     app.router.add_get("/history", history_page)
     app.router.add_get("/api/logs", get_log_days)
-    app.router.add_get(r"/api/logs/{day:\d{4}-\d{2}-\d{2}}", get_log)
+    app.router.add_get(r"/api/logs/{day:[A-Za-z0-9_.-]+}", get_log)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/ingest", ingest_handler)
     app.router.add_get("/api/status", get_status)
@@ -491,6 +580,7 @@ def make_app(mon: Monitor, ingest_token: str = "", remote_control: bool = False)
     async def stop_bg(app):
         app["broadcaster"].cancel()
         app["follower"].cancel()
+        mon.save_session()
         if mon.source:
             await asyncio.to_thread(mon.source.stop)
 
