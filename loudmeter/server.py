@@ -533,7 +533,7 @@ def read_log(path: Path) -> dict:
         for r in csv.DictReader(f):
             try:
                 t = int(datetime.fromisoformat(r["time"]).timestamp())
-                rows.append([t, num(r["momentary_max"]), num(r["short_term"])])
+                rows.append([t, num(r["momentary_max"]), num(r["short_term"]), num(r["true_peak_max"])])
                 integrated = num(r["integrated"])
             except (KeyError, TypeError, ValueError):
                 continue

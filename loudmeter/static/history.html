@@ -22,70 +22,22 @@
 </head>
 <body>
 
-<div class="muted">LUFS</div>
 <div class="row"><select id="day" aria-label="Session"></select></div>
 <div class="muted" id="info">Loading…</div>
+<div class="muted">History · LUFS</div>
 <canvas id="g"></canvas>
+<script src="/static/graph.js?v=4"></script>
 <script>
-let target = -23, tol = 1;
-// rows: [epochSeconds, momentary, shortTerm]
-let histFloor = 0;
+let preset = { target: -23, tolerance: 1, max_tp: -1 }, histFloor = 0;
 let px = null, shown = null; // pointer position, last drawn data
 function draw(rows, t0, t1) {
   shown = [rows, t0, t1];
-  const c = document.getElementById("g"), dpr = devicePixelRatio || 1;
-  const w = c.clientWidth, h = c.clientHeight;
-  c.width = w * dpr; c.height = h * dpr;
-  const x2 = c.getContext("2d"); x2.scale(dpr, dpr);
-  const L = 32, R = w - 6, T = 8, B = h - 20, lo = histFloor || target - 24, hi = target + 12;
-  const x = (t) => L + (t - t0) / Math.max(1, t1 - t0) * (R - L);
-  const y = (v) => T + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (B - T);
-  x2.font = "11px sans-serif"; x2.textBaseline = "middle"; x2.textAlign = "right";
-  for (let v = Math.ceil(lo / 6) * 6; v <= hi; v += 6) {
-    x2.fillStyle = "#262b33"; x2.fillRect(L, y(v), R - L, 1);
-    x2.fillStyle = "#8a93a1"; x2.fillText(v, L - 4, y(v));
-  }
-  x2.fillStyle = "rgba(62,207,110,.15)"; x2.fillRect(L, y(target + tol), R - L, y(target - tol) - y(target + tol));
-  const clock = (t) => new Date(t * 1000).toTimeString().slice(0, 5);
-  x2.fillStyle = "#8a93a1";
-  x2.textAlign = "left"; x2.fillText(clock(t0), L, B + 11);
-  x2.textAlign = "right"; x2.fillText(clock(t1), R, B + 11);
-  // highest value per pixel column; empty columns after a real gap break the line
-  const cols = new Map();
-  for (const [t, m, s] of rows) {
-    if (t < t0 || t > t1) continue;
-    const k = Math.round(x(t)), p = cols.get(k) || [t, null, null];
-    if (m !== null && (p[1] === null || m > p[1])) p[1] = m;
-    if (s !== null && (p[2] === null || s > p[2])) p[2] = s;
-    cols.set(k, p);
-  }
-  x2.fillStyle = "rgba(197,210,228,.2)";
-  for (const [k, p] of cols) if (p[1] !== null) x2.fillRect(k, y(p[1]), 1.5, B - y(p[1]));
-  x2.strokeStyle = "#c5d2e4"; x2.lineWidth = 1.5; x2.beginPath();
-  let prev = null;
-  const gap = Math.max(5, (t1 - t0) / (R - L) * 3);
-  for (const [k, p] of cols) {
-    if (p[2] === null) { prev = null; continue; }
-    prev !== null && p[0] - prev < gap ? x2.lineTo(k, y(p[2])) : x2.moveTo(k, y(p[2]));
-    prev = p[0];
-  }
-  x2.stroke();
-  if (px === null) return;
-  let near = null;
-  for (const [k, p] of cols) if (!near || Math.abs(k - px) < Math.abs(near[0] - px)) near = [k, p];
-  if (!near || Math.abs(near[0] - px) > 12) return;
-  const [k, [t, m, s]] = near, f = (v) => v === null ? "–" : v.toFixed(1);
-  const text = `${new Date(t * 1000).toTimeString().slice(0, 8)}  S ${f(s)}  M ${f(m)}`;
-  x2.fillStyle = "#8a93a1"; x2.fillRect(k, T, 1, B - T);
-  const tw = x2.measureText(text).width + 12, bx = Math.max(L, Math.min(R - tw, k - tw / 2));
-  x2.fillStyle = "rgba(11,13,16,.92)"; x2.fillRect(bx, T, tw, 20);
-  x2.fillStyle = "#e6e9ee"; x2.textAlign = "left"; x2.fillText(text, bx + 6, T + 10);
+  drawGraph(document.getElementById("g"), rows, t0, t1, { preset, floor: histFloor, pointer: px });
 }
 for (const ev of ["pointermove", "pointerdown"]) document.addEventListener(ev, (e) => {
   if (e.target.id !== "g" || !shown) return;
   px = e.offsetX; draw(...shown);
 });
-
 let rows = [];
 const $ = (id) => document.getElementById(id);
 const show = () => rows.length && draw(rows, rows[0][0], rows[rows.length - 1][0]);
@@ -99,7 +51,7 @@ async function load() {
 (async () => {
   const s = await (await fetch("/api/status")).json();
   histFloor = s.floors?.hist || 0;
-  target = s.preset.target; tol = s.preset.tolerance;
+  preset = s.preset;
   const days = (await (await fetch("/api/logs")).json()).days;
   if (!days.length) { $("info").textContent = "No logs yet"; return; }
   const label = (d) => d.replace(/(\d{4}-\d\d-\d\d)_(\d\d)(\d\d)\d\d/, "$1 $2:$3");
